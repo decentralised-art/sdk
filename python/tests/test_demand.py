@@ -153,6 +153,15 @@ class DemandTests(unittest.TestCase):
         self.assertEqual(EvmDemandQuality.from_dict(SAMPLE["quality"]).to_dict(),
                          SAMPLE["quality"])
 
+    def test_generated_metrics_preserve_nullable_rpc_budget(self) -> None:
+        from decentralised_art.decentralised_art_api_client.models import EvmMetrics
+
+        method = dict(cost_cu=20, calls_day=1, calls_month=2, used_day_cu=20, used_month_cu=40)
+        budget = dict(day="2026-12-21", month="2026-12", providers={},
+                      methods={"trace_block": method})
+        for payload in ({}, {"rpc_budget": None}, {"rpc_budget": budget}):
+            self.assertEqual(EvmMetrics.from_dict(payload).to_dict(), payload)
+
     def test_capabilities_no_rpc(self) -> None:
         cap = SAMPLE["capabilities"]
         self.replies.extend([

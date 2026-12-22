@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from types import TracebackType
-from typing import Any, Callable, Iterator, Mapping, Optional, Type, Union
+from typing import Any, Callable, Iterator, Mapping, Optional, Type, Union, cast
 
 import httpx
 
@@ -30,6 +30,17 @@ class DemandError(RuntimeError):
         self.code = code
         self.retry_after_seconds = retry_after_seconds
         self.job_id = job_id
+
+
+def _json_object(value: object) -> Optional[Result]:
+    # Decoded JSON objects have string keys, but each field still needs validation.
+    return cast(Result, value) if isinstance(value, dict) else None
+
+
+def _has_evidence_id(value: object) -> bool:
+    row = _json_object(value)
+    evidence_id = row.get("evidence_id") if row is not None else None
+    return isinstance(evidence_id, str) and bool(re.fullmatch(r"0x[0-9a-fA-F]{64}", evidence_id))
 
 
 def _seconds(value: object) -> Optional[int]:
@@ -67,8 +78,8 @@ def _verified(page: Result) -> None:
 def _check_quality(page: Result, address: str, query: Query) -> None:
     first, last = int(query["from_block"]), int(query["to_block"])
     invalid = DemandError(200, "invalid_response", "Malformed graph quality")
-    q: Result = page.get("quality") or {}
-    if (not isinstance(q, dict) or str(page.get("address")).lower() != address.lower()
+    q = _json_object(page.get("quality"))
+    if (q is None or str(page.get("address")).lower() != address.lower()
             or page.get("chain_id") != query["chain_id"]
             or page.get("direction") != query["direction"]
             or any(data.get("from_block") != first or data.get("to_block") != last
@@ -119,7 +130,8 @@ def _check_quality(page: Result, address: str, query: Query) -> None:
                 or not isinstance(edge.get("kind"), str) or not isinstance(edge.get("source"), str)
                 or "block_number" not in edge
                 or (height is not None and (type(height) is not int or not 0 <= height <= last))
-                or (end_height is not None and (type(end_height) is not int or end_height < first))):
+                or (end_height is not None
+                    and (type(end_height) is not int or end_height < first))):
             raise invalid
     for source in q["sources"]:
         if (not _address(source.get("address")) or not isinstance(source.get("origin"), str)
@@ -198,7 +210,7 @@ class DemandClient:
             data = response.json()
         except ValueError:
             data = None
-        value: Result = data if isinstance(data, dict) else {}
+        value: Result = _json_object(data) or {}
         retry = max(_seconds(response.headers.get("Retry-After")) or 0,
                     _seconds(value.get("retry_after_seconds")) or 0) or None
         if not response.is_success:
@@ -224,14 +236,14 @@ class DemandClient:
                 raise invalid
             return {**value, "retry_after_seconds": retry}
         if path == "capabilities":
-            flags = value.get("graph")
-            demand = value.get("demand")
+            flags = _json_object(value.get("graph"))
+            demand = _json_object(value.get("demand"))
             if (status != 200 or type(value.get("chain_id")) is not int
-                    or not isinstance(value.get("scopes"), list) or not isinstance(flags, dict)
+                    or not isinstance(value.get("scopes"), list) or flags is None
                     or flags.get("complete") is not False or type(flags.get("demand")) is not bool
                     or type(flags.get("quality", False)) is not bool
                     or type(flags.get("trace_reference_configured", False)) is not bool
-                    or not isinstance(demand, dict) or type(demand.get("submit")) is not bool):
+                    or demand is None or type(demand.get("submit")) is not bool):
                 raise invalid
             return value
         rows = value.get("edges" if path.startswith("dependencies/") else "items")
@@ -242,11 +254,8 @@ class DemandClient:
                 value.get("scope") != "demand"
                 or value.get("cache_coverage") not in ("none", "partial", "covered")
             ))
-            or not isinstance(rows, list) or not all(
-                isinstance(row, dict) and isinstance(row.get("evidence_id"), str)
-                and re.fullmatch(r"0x[0-9a-fA-F]{64}", row["evidence_id"])
-                for row in rows
-            )
+            or not isinstance(rows, list)
+            or not all(_has_evidence_id(row) for row in cast(list[object], rows))
             or "next_cursor" not in value
             or (value["next_cursor"] is not None and not isinstance(value["next_cursor"], str))
         ):

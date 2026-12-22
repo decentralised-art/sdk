@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import yaml
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 
@@ -34,6 +35,24 @@ def fail_missing_tool() -> None:
     )
 
 
+def generator_input() -> dict[str, Any]:
+    """Lift nested maps out of a nullable model for openapi-python-client."""
+    spec: dict[str, Any] = yaml.safe_load(SPEC_OUTPUT.read_text(encoding="utf-8"))
+    schemas = spec["components"]["schemas"]
+    # Inline maps in EvmRpcBudget are otherwise emitted twice and the generator
+    # drops the budget class, leaving a broken import in EvmMetrics.
+    props = schemas["EvmRpcBudget"]["properties"]
+    for field in ("methods", "providers"):
+        name = "EvmRpcBudget" + field.title()
+        if "$ref" in props[field]:
+            continue
+        if name in schemas:
+            raise ValueError(f"OpenAPI component already defined: {name}")
+        schemas[name] = props[field]
+        props[field] = {"$ref": f"#/components/schemas/{name}"}
+    return spec
+
+
 def main() -> int:
     if not BUNDLE_OPENAPI.exists():
         fail_missing_tool()
@@ -52,8 +71,6 @@ def main() -> int:
         "-m",
         "openapi_python_client",
         "generate",
-        "--path",
-        str(SPEC_OUTPUT),
         "--output-path",
         str(OUTPUT_DIR),
         "--overwrite",
@@ -62,18 +79,12 @@ def main() -> int:
         "project_name_override": "decentralised_art_api_client",
         "package_name_override": "decentralised_art_api_client",
     }
-    with tempfile.NamedTemporaryFile(
-        "w",
-        encoding="utf-8",
-        suffix=".json",
-        delete=False,
-    ) as file:
-        json.dump(config, file)
-        config_path = Path(file.name)
-    try:
-        run([*command, "--config", str(config_path)])
-    finally:
-        config_path.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        config_path = Path(tmp) / "config.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        spec_path = Path(tmp) / "openapi.json"
+        spec_path.write_text(json.dumps(generator_input()), encoding="utf-8")
+        run([*command, "--path", str(spec_path), "--config", str(config_path)])
 
     generated_pkg = OUTPUT_DIR / "decentralised_art_api_client"
     if not generated_pkg.exists():

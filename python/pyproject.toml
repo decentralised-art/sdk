@@ -78,7 +78,8 @@ test = [
   "openapi-python-client>=0.25,<0.29",
   "pyright>=1.1.390",
   "PyYAML>=6.0",
-  "types-PyYAML>=6.0"
+  "types-PyYAML>=6.0",
+  "types-python-dateutil>=2.8"
 ]
 
 [tool.coverage.run]
