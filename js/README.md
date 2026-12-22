@@ -23,6 +23,27 @@ Only `lookup(query, { allowRpc: true })` can turn that first-page miss into a me
 
 Join the three views by `evidence_id`. Edge `depth` counts address hops, while `trace_depth` counts call nesting. A null `reverted` means the outcome is unknown. All reports have `complete: false`. An incidental match from another scope may appear even with `cache_coverage: "none"`.
 
+### Quality and proxy history
+
+Use the open client and variables above. Only the submission spends RPC units. Use it after authorization. Supply a distinct saved idempotency key per logical job. Keep query fields, key, credential and cost caps unchanged when retrying the same job. Set optional `max_rpc_calls` and `max_rpc_cu` within your budget.
+
+```ts
+const caps = await api.capabilities();
+if (caps.graph.trace_reference_configured && caps.demand.submit) {
+  const request = { ...query, verify_traces: true, proxy_address: address,
+    idempotency_key: 'example-22000001-1', max_rpc_calls: 24 };
+  const job = await api.submit(request, { allowRpc: true, async: true });
+  const result = await api.wait(job, { requireDual: true });
+  console.log(result.trace_verification);
+}
+const graph = await api.dependencies(address, { ...range, quality: true });
+console.log(graph.quality, graph.edges);
+```
+
+The quality read is local. `covered_blocks`, `dual_blocks`, `missing_ranges` and `last_checked_at` describe the retained root and direction. Each execution edge reports its own trace verification. Compare executions with `quality.static_edges` separately. A configured link or literal address can be unused. `quality.sources` records compiler declarations when available. Missing licenses remain unknown. Check `quality.truncated` separately from trace pagination.
+
+`proxy_address` samples the primary provider at the final block of a job. Read `quality.proxy_history` for the sampled address. Sampling can miss intermediate changes. Dual comparison covers trace reports only. Agreement cannot establish complete history. HTTP 409 `trace_disagreement` and 503 `trace_reference_unavailable` stop the job without a single-source fallback.
+
 ## Install
 
 Install a pinned GitHub Release with npm:

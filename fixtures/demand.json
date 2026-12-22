@@ -123,5 +123,128 @@
   "miss": {
     "code": "not_indexed",
     "message": "Missing scope"
+  },
+  "quality": {
+    "from_block": 40,
+    "to_block": 42,
+    "covered_blocks": 2,
+    "dual_blocks": 1,
+    "first_checked_at": 1770000119,
+    "last_checked_at": 1770000123,
+    "missing_ranges": [
+      {
+        "from_block": 40,
+        "to_block": 40
+      }
+    ],
+    "proxy_history": [
+      {
+        "address": "0x1111111111111111111111111111111111111111",
+        "block_number": 41,
+        "block_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "kind": "eip1967",
+        "implementation": "0x2222222222222222222222222222222222222222",
+        "beacon": null,
+        "recorded_at": 1770000123,
+        "changed": null
+      },
+      {
+        "address": "0x1111111111111111111111111111111111111111",
+        "block_number": 42,
+        "block_hash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "kind": "unresolved",
+        "implementation": null,
+        "beacon": null,
+        "recorded_at": 1770000125,
+        "changed": null
+      }
+    ],
+    "static_edges": [
+      {
+        "from": "0x2222222222222222222222222222222222222222",
+        "to": "0x1111111111111111111111111111111111111111",
+        "kind": "candidate",
+        "source": "PUSH20",
+        "block_number": 41
+      },
+      {
+        "from": "0x2222222222222222222222222222222222222222",
+        "to": "0x1111111111111111111111111111111111111111",
+        "kind": "source",
+        "source": "catalogue:getter",
+        "block_number": 30,
+        "end_block": null,
+        "block_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "sources": [
+      {
+        "address": "0x1111111111111111111111111111111111111111",
+        "origin": "solc_metadata",
+        "license": "MIT",
+        "source_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "address": "0x2222222222222222222222222222222222222222",
+        "origin": "unknown",
+        "license": null,
+        "source_hash": null
+      }
+    ],
+    "truncated": false
+  },
+  "capabilities": {
+    "chain_id": 1,
+    "project": "local",
+    "scopes": [
+      "read",
+      "follow"
+    ],
+    "read_only": false,
+    "demand": {
+      "submit": true,
+      "cached_read": true,
+      "history": true,
+      "cancel": true,
+      "idempotency": true,
+      "retention_seconds": 86400,
+      "result_cache_bytes": 67108864,
+      "max_history_jobs": 50000,
+      "max_request_receipts": 100000,
+      "max_range_blocks": 2048,
+      "max_page_size": 500,
+      "max_active": 32,
+      "max_per_client": 8,
+      "limits": [
+        "max_rpc_calls",
+        "max_rpc_cu"
+      ],
+      "restart": "resume_undispatched_only",
+      "pricing": {
+        "unit": "configured_cu",
+        "primary": {
+          "default_cu": 20,
+          "methods": {
+            "trace_block": 200
+          }
+        },
+        "reference": {
+          "default_cu": 20,
+          "methods": {}
+        }
+      }
+    },
+    "graph": {
+      "demand": true,
+      "complete": false,
+      "quality": true,
+      "trace_reference_configured": true
+    },
+    "compile": false,
+    "simulate": false,
+    "relay": false,
+    "events": false,
+    "cache_read_limit": 128,
+    "cache_queue_ms": 2000
   }
 }

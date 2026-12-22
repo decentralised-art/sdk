@@ -24,6 +24,65 @@ export interface DemandQuery {
   cursor?: string;
 }
 
+export type DemandVerification = 'single' | 'dual';
+
+/** These controls are only valid on an explicitly authorized POST. */
+export interface DemandSubmitQuery extends DemandQuery {
+  /** Require matching reports from two trace sources. */
+  verify_traces?: boolean;
+  /** Sample this address at height or to_block. */
+  proxy_address?: string;
+  idempotency_key?: string;
+  max_rpc_calls?: number;
+  max_rpc_cu?: number;
+}
+
+export interface DemandProxySample {
+  address: string;
+  block_number: number;
+  block_hash: string;
+  kind: 'eip1967' | 'beacon' | 'eip1167' | 'unresolved' | 'none';
+  implementation: string | null;
+  implementation_code_hash?: string | null;
+  code_hash?: string | null;
+  beacon: string | null;
+  recorded_at: number;
+  /** Change between samples. No claim about unsampled blocks. */
+  changed: boolean | null;
+}
+
+export interface DemandStaticEdge {
+  from: string;
+  to: string;
+  kind: string;
+  source: string;
+  block_number: number | null;
+  block_hash?: string;
+  end_block?: number | null;
+}
+
+export interface DemandContractSource {
+  address: string;
+  origin: string;
+  license: string | null;
+  source_hash: string | null;
+  artifact_hash?: string;
+}
+
+export interface DemandQuality {
+  from_block: number;
+  to_block: number;
+  covered_blocks: number;
+  dual_blocks: number;
+  last_checked_at: number | null;
+  first_checked_at?: number | null;
+  missing_ranges: { from_block: number; to_block: number }[];
+  proxy_history: DemandProxySample[];
+  static_edges: DemandStaticEdge[];
+  sources: DemandContractSource[];
+  truncated: boolean;
+}
+
 export interface DemandRange {
   chain_id: number;
   from_block: number;
@@ -33,7 +92,29 @@ export interface DemandRange {
   cursor?: string;
 }
 
+export interface DemandCapabilities {
+  chain_id: number;
+  project: string;
+  scopes: string[];
+  read_only: boolean;
+  graph: {
+    demand: boolean;
+    complete: false;
+    quality?: boolean;
+    trace_reference_configured?: boolean;
+  };
+  demand: {
+    submit: boolean;
+    cached_read: boolean;
+    idempotency: boolean;
+    limits: ('max_rpc_calls' | 'max_rpc_cu')[];
+    max_range_blocks: number;
+    max_page_size: number;
+  };
+}
+
 export interface DemandGraphQuery extends DemandRange {
+  quality?: boolean;
   depth?: number;
 }
 
@@ -59,6 +140,7 @@ export interface DemandFrame extends DemandEvidence {
 }
 
 export interface DemandEdge extends DemandEvidence {
+  trace_verification?: DemandVerification;
   block_number: number;
   block_hash: string;
   source: DemandSource;
@@ -80,6 +162,7 @@ interface EvidencePage {
 }
 
 export interface DemandPage extends EvidencePage {
+  trace_verification?: DemandVerification;
   source: DemandSource;
   anchor_hash: string;
   cache_hit: boolean;
@@ -97,6 +180,7 @@ interface GraphPage extends EvidencePage {
 }
 
 export interface DemandGraphPage extends GraphPage {
+  quality?: DemandQuality;
   edges: DemandEdge[];
   depth?: number;
 }
@@ -114,8 +198,8 @@ export interface DemandPending {
 
 export type DemandResult = DemandPage | DemandPending;
 export interface DemandOptions { signal?: AbortSignal }
-export interface DemandWaitOptions extends DemandOptions { maxPolls?: number }
-export interface DemandLookupOptions extends DemandWaitOptions { allowRpc?: boolean }
+export interface DemandWaitOptions extends DemandOptions { maxPolls?: number; requireDual?: boolean }
+export interface DemandLookupOptions extends DemandOptions { maxPolls?: number; allowRpc?: boolean }
 export interface DemandSubmitOptions extends DemandOptions {
   allowRpc?: boolean;
   /** True requests a job, false waits, omission lets the server detach after 20 seconds. */
@@ -153,10 +237,13 @@ function account(address: string): string {
   return address;
 }
 
+const submitOnly = ['verify_traces', 'proxy_address', 'idempotency_key', 'max_rpc_calls', 'max_rpc_cu'];
+
 function params(query: object): string {
   const values = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value === undefined) continue;
+    if (submitOnly.includes(key)) throw new TypeError('Use submit() for ' + key);
     if (typeof value !== 'string' && !Number.isSafeInteger(value)) throw new TypeError('Invalid query field ' + key);
     values.set(key, String(value));
   }
@@ -181,6 +268,63 @@ function waitFor(seconds: number, signal?: AbortSignal): Promise<void> {
     }, seconds * 1000);
     signal?.addEventListener('abort', cancel, { once: true });
   });
+}
+
+function requireVerified(page: DemandPage): void {
+  if (page.trace_verification !== 'dual') {
+    throw new DemandError(200, 'invalid_response', 'Dual trace verification missing');
+  }
+}
+
+function checkQuality(page: DemandGraphPage, address: string, range: DemandRange): void {
+  const q = page.quality;
+  // Validate JSON entries before reading fields even when the declared type is non-null.
+  const missingEntry = (row: unknown) => row === null || typeof row !== 'object';
+  const { from_block: first, to_block: last } = range;
+  const invalid = () => new DemandError(200, 'invalid_response', 'Malformed graph quality');
+  const height = (n: number) => Number.isSafeInteger(n) && first <= n && n <= last;
+  const timestamp = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const addr = (s: string) => typeof s === 'string' && /^0x[\da-f]{40}$/i.test(s);
+  if (!q || !addr(page.address) || page.address.toLowerCase() !== address.toLowerCase() ||
+      page.chain_id !== range.chain_id || page.direction !== range.direction ||
+      page.from_block !== first || page.to_block !== last || q.from_block !== first || q.to_block !== last ||
+      !Number.isSafeInteger(q.covered_blocks) || q.covered_blocks > last - first + 1 ||
+      !Number.isSafeInteger(q.dual_blocks) || q.dual_blocks < 0 || q.dual_blocks > q.covered_blocks ||
+      (q.last_checked_at !== null && !timestamp(q.last_checked_at)) || typeof q.truncated !== 'boolean' ||
+      !Array.isArray(q.missing_ranges) || !Array.isArray(q.proxy_history) ||
+      !Array.isArray(q.static_edges) || !Array.isArray(q.sources) ||
+      !page.edges.every(edge => height(edge.block_number) &&
+        (edge.trace_verification === 'single' || edge.trace_verification === 'dual'))) throw invalid();
+  let end = first - 1;
+  let missing = 0;
+  for (const gap of q.missing_ranges) {
+    if (missingEntry(gap) || !height(gap.from_block) || !height(gap.to_block) ||
+        gap.from_block <= end || gap.from_block > gap.to_block) throw invalid();
+    missing += gap.to_block - gap.from_block + 1;
+    end = gap.to_block;
+  }
+  const expectedCoverage = q.covered_blocks === 0 ? 'none' : missing === 0 ? 'covered' : 'partial';
+  if (page.cache_coverage !== expectedCoverage || missing + q.covered_blocks !== last - first + 1) throw invalid();
+  for (const sample of q.proxy_history) {
+    if (missingEntry(sample) || !addr(sample.address) || sample.address.toLowerCase() !== address.toLowerCase() ||
+        !height(sample.block_number) || !/^0x[\da-f]{64}$/i.test(sample.block_hash) ||
+        !timestamp(sample.recorded_at) || !['eip1967', 'beacon', 'eip1167', 'unresolved', 'none'].includes(sample.kind) ||
+        (sample.implementation !== null && !addr(sample.implementation)) ||
+        (sample.beacon !== null && !addr(sample.beacon)) ||
+        (sample.changed !== null && typeof sample.changed !== 'boolean')) throw invalid();
+  }
+  for (const edge of q.static_edges) {
+    if (missingEntry(edge) || !addr(edge.from) || !addr(edge.to) || typeof edge.kind !== 'string' ||
+        typeof edge.source !== 'string' ||
+        edge[range.direction === 'out' ? 'from' : 'to'].toLowerCase() !== address.toLowerCase() ||
+        (edge.block_number !== null && (!timestamp(edge.block_number) || edge.block_number > last)) ||
+        (edge.end_block != null && (!timestamp(edge.end_block) || edge.end_block < first))) throw invalid();
+  }
+  for (const source of q.sources) {
+    if (missingEntry(source) || !addr(source.address) || typeof source.origin !== 'string' ||
+        (source.license !== null && typeof source.license !== 'string') ||
+        (source.source_hash !== null && typeof source.source_hash !== 'string')) throw invalid();
+  }
 }
 
 /** Follow opaque cursors locally. Each callback must perform a GET only. */
@@ -225,7 +369,10 @@ export class DemandClient {
     });
     const data: unknown = await response.json().catch(() => null);
     const value = data as Record<string, unknown> | null;
-    const retry = seconds(response.headers.get('Retry-After')) ?? seconds(value?.retry_after_seconds);
+    const retry = Math.max(seconds(response.headers.get('Retry-After')) ?? 0,
+      seconds(value?.retry_after_seconds) ?? 0) || undefined;
+    const handle = response.headers.get('X-DCN-Job-Id');
+    if (!response.ok && !jobId && handle && /^[A-Za-z0-9_-]{24}$/.test(handle)) jobId = handle;
     const invalid = () => new DemandError(response.status, 'invalid_response', 'Malformed demand response', retry, jobId);
     if (!response.ok) {
       throw new DemandError(response.status, typeof value?.code === 'string' ? value.code : 'http_error',
@@ -237,6 +384,17 @@ export class DemandClient {
           (jobId && jobId !== value.job_id) || (value.state !== 'queued' && value.state !== 'running') ||
           !retry) throw invalid();
       return { ...value, retry_after_seconds: retry } as T;
+    }
+    if (path === '/capabilities') {
+      const flags = value.graph;
+      if (response.status !== 200 || !Number.isSafeInteger(value.chain_id) || !Array.isArray(value.scopes) ||
+          !flags || typeof flags !== 'object' || !('complete' in flags) || flags.complete !== false ||
+          !('demand' in flags) || typeof flags.demand !== 'boolean' ||
+          ('quality' in flags && typeof flags.quality !== 'boolean') ||
+          ('trace_reference_configured' in flags && typeof flags.trace_reference_configured !== 'boolean') ||
+          !value.demand || typeof value.demand !== 'object' || !('submit' in value.demand) ||
+          typeof value.demand.submit !== 'boolean') throw invalid();
+      return value as T;
     }
     const graph = path.startsWith('/dependencies/');
     const scoped = graph || path.startsWith('/observations/');
@@ -250,16 +408,29 @@ export class DemandClient {
     return value as T;
   }
 
+  /** Local permissions and configuration. This does not probe provider health. */
+  capabilities(options: DemandOptions = {}): Promise<DemandCapabilities> {
+    return this.request('/capabilities', options);
+  }
+
   /** Local GET only, including subsequent pages. */
   cached(query: DemandQuery, options: DemandOptions = {}): Promise<DemandPage> {
     return this.request('/demand' + params(query), options);
   }
 
   /** May consume RPC units, even if a cached page already exists. Never retried by this client. */
-  async submit(query: DemandQuery, options: DemandSubmitOptions = {}): Promise<DemandResult> {
+  async submit(query: DemandSubmitQuery, options: DemandSubmitOptions = {}): Promise<DemandResult> {
     if (options.allowRpc !== true) throw new DemandError(0, 'rpc_not_allowed', 'Submitting requires allowRpc: true');
     if (query.cursor !== undefined) throw new TypeError('Use cached() for subsequent pages');
-    return this.request('/demand', options, { ...query, async: options.async, refresh: options.refresh });
+    if (query.verify_traces !== undefined && typeof query.verify_traces !== 'boolean') {
+      throw new TypeError('Expected boolean verify_traces');
+    }
+    if (query.proxy_address !== undefined) account(query.proxy_address);
+    const result = await this.request<DemandResult>('/demand', options, {
+      ...query, async: options.async, refresh: options.refresh,
+    });
+    if (query.verify_traces && !('job_id' in result)) requireVerified(result);
+    return result;
   }
 
   poll(jobId: string, options: DemandOptions = {}): Promise<DemandResult> {
@@ -277,6 +448,7 @@ export class DemandClient {
       await waitFor(result.retry_after_seconds, options.signal);
       result = await this.poll(result.job_id, options);
     }
+    if (options.requireDual) requireVerified(result);
     return result;
   }
 
@@ -295,7 +467,15 @@ export class DemandClient {
     requireRange(query, 500);
     const depth = query.depth ?? 1;
     if (!Number.isInteger(depth) || depth < 1 || depth > 8) throw new TypeError('Expected depth 1–8');
-    return this.request('/dependencies/' + account(address) + params({ ...query, scope: 'demand', depth }), options);
+    if (query.quality !== undefined && typeof query.quality !== 'boolean') {
+      throw new TypeError('Expected boolean quality');
+    }
+    const fields = { ...query, scope: 'demand', depth, quality: query.quality ? 'true' : undefined };
+    const path = '/dependencies/' + account(address) + params(fields);
+    return this.request<DemandGraphPage>(path, options).then(page => {
+      if (query.quality) checkQuality(page, address, query);
+      return page;
+    });
   }
 
   observations(address: string, query: DemandRange, options: DemandOptions = {}): Promise<DemandObservationPage> {

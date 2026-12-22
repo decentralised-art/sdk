@@ -23,6 +23,26 @@ with DemandClient("http://127.0.0.1:18745/chain/contracts", os.environ["DCN_CONT
 
 Join the three views by `evidence_id`. Edge `depth` counts address hops and `trace_depth` counts call nesting. Null `reverted` means the outcome is unknown. Provider reports always have `complete=false`. A match from another cached scope can appear even with `cache_coverage=none`.
 
+### Quality and proxy history
+
+Use the open client and variables above. Only the submission spends RPC units. Use it after authorization. Supply a distinct saved idempotency key per logical job. Keep query fields, key, credential and cost caps unchanged when retrying the same job. Set optional `max_rpc_calls` and `max_rpc_cu` within your budget.
+
+```python
+caps = api.capabilities()
+if caps["graph"].get("trace_reference_configured") and caps["demand"]["submit"]:
+    request = dict(query, verify_traces=True, proxy_address=address,
+                   idempotency_key="example-22000001-1", max_rpc_calls=24)
+    job = api.submit(request, allow_rpc=True, async_=True)
+    result = api.wait(job, require_dual=True)
+    print(result["trace_verification"])
+graph = api.dependencies(address, dict(interval, quality=True))
+print(graph["quality"], graph["edges"])
+```
+
+The quality read is local. `covered_blocks`, `dual_blocks`, `missing_ranges` and `last_checked_at` describe the retained root and direction. Each execution edge reports its own trace verification. Compare executions with `quality.static_edges` separately. A configured link or literal address can be unused. `quality.sources` records compiler declarations when available. Missing licenses remain unknown. Check `quality.truncated` separately from trace pagination.
+
+`proxy_address` samples the primary provider at the final block of a job. Read `quality.proxy_history` for the sampled address. Sampling can miss intermediate changes. Dual comparison covers trace reports only. Agreement cannot establish complete history. HTTP 409 `trace_disagreement` and 503 `trace_reference_unavailable` stop the job without a single-source fallback.
+
 ## Install
 
 Install a pinned GitHub Release:

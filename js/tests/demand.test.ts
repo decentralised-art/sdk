@@ -125,6 +125,70 @@ describe('demand client', () => {
     expect(() => api.observations(addr, { ...range, to_block: 2088 })).toThrow(TypeError);
   });
 
+  it('reads configured quality flags without probing providers', async () => {
+    const { api, mock } = setup(json(sample.capabilities),
+      json({ ...sample.capabilities, graph: { demand: true, complete: false, quality: 'yes' } }));
+    expect((await api.capabilities()).graph).toMatchObject({ quality: true, trace_reference_configured: true });
+    await expect(api.capabilities()).rejects.toMatchObject({ code: 'invalid_response' });
+    expect(mock.mock.calls.every(([url, opts]) => opts?.method === 'GET' && url === baseUrl + 'capabilities')).toBe(true);
+  });
+
+  it('keeps verification and sample controls on authorized jobs and validates the checked result', async () => {
+    const job = { ...query, verify_traces: true, proxy_address: addr, max_rpc_calls: 30, idempotency_key: 'job-1' };
+    const checked = { ...sample.page, trace_verification: 'dual' };
+    const { api, mock } = setup(json(checked), json(sample.page), json(pending, 202), json(sample.page));
+    expect(() => api.cached(job)).toThrow(TypeError);
+    await expect(api.submit(job)).rejects.toMatchObject({ code: 'rpc_not_allowed' });
+    await expect(api.submit({ ...job, proxy_address: 'invalid' }, { allowRpc: true })).rejects.toThrow(TypeError);
+    expect(await api.submit(job, { allowRpc: true })).toEqual(checked);
+    expect(JSON.parse(String(mock.mock.calls[0]?.[1]?.body))).toEqual(job);
+    await expect(api.submit(job, { allowRpc: true })).rejects.toMatchObject({ code: 'invalid_response' });
+    const queued = await api.submit(job, { allowRpc: true, async: true });
+    vi.useFakeTimers();
+    const check = expect(api.wait(queued, { requireDual: true })).rejects.toMatchObject({ code: 'invalid_response' });
+    await vi.advanceTimersByTimeAsync(1000);
+    await check;
+    expect(mock.mock.calls.map(call => call[1]?.method)).toEqual(['POST', 'POST', 'POST', 'GET']);
+  });
+
+  it('reads quality locally on every page, rejects inconsistent coverage, samples and missing provenance', async () => {
+    const quality = sample.quality;
+    const graph = { ...sample.graph, cache_coverage: 'partial', quality,
+      edges: [{ ...sample.graph.edges[0], trace_verification: 'dual' }] };
+    const wrong = [
+      { quality: undefined }, { quality: { ...quality, dual_blocks: 3 } },
+      { quality: { ...quality, missing_ranges: [] } }, { edges: sample.graph.edges },
+      { quality: { ...quality, proxy_history: [{ ...quality.proxy_history[0], block_number: 50 }] } },
+      { quality: { ...quality, static_edges: [null] } },
+    ];
+    const { api, mock } = setup(json({ ...graph, next_cursor: 'n' }), json(graph),
+      ...wrong.map(change => json({ ...graph, ...change })));
+    const input = { ...range, quality: true };
+    for await (const page of api.dependencyPages(addr, input)) {
+      expect(page.quality).toEqual(quality);
+      expect(page.quality?.static_edges[1]).toMatchObject({ block_number: 30, source: 'catalogue:getter' });
+      expect(page.quality?.sources[1]).toMatchObject({ origin: 'unknown', license: null, source_hash: null });
+      expect(page.quality?.last_checked_at).toBe(1770000123);
+      expect(page.edges[0]?.trace_verification).toBe('dual');
+    }
+    for (const change of wrong) {
+      await expect(api.dependencies(addr, input), JSON.stringify(change)).rejects.toMatchObject({ code: 'invalid_response' });
+    }
+    expect(mock.mock.calls.every(([url, opts]) => opts?.method === 'GET' && String(url).includes('quality=true'))).toBe(true);
+  });
+
+  it('preserves conflicts, unavailable references and retry hints without replay', async () => {
+    const unavailable = json({ code: 'trace_reference_unavailable', retry_after_seconds: 45 }, 503);
+    unavailable.headers.set('Retry-After', '5');
+    unavailable.headers.set('X-DCN-Job-Id', '123456789012345678901234');
+    const { api, mock } = setup(json({ code: 'trace_disagreement' }, 409), unavailable);
+    await expect(api.poll('abc-xyz')).rejects.toMatchObject({ code: 'trace_disagreement', status: 409, jobId: 'abc-xyz' });
+    await expect(api.submit({ ...query, verify_traces: true }, { allowRpc: true })).rejects.toMatchObject({
+      code: 'trace_reference_unavailable', status: 503, retryAfterSeconds: 45, jobId: '123456789012345678901234',
+    });
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
   it('stops pagination on a repeated cursor', async () => {
     const { api } = setup(json({ ...cached, next_cursor: 'first' }));
     const pages = api.cachedPages({ ...query, cursor: 'first' });

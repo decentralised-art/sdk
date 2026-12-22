@@ -144,6 +144,102 @@ class DemandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.api.observations(ADDRESS, dict(RANGE, to_block=2088))
 
+    def test_generated_capabilities_and_quality_preserve_nullable_fields(self) -> None:
+        from decentralised_art.decentralised_art_api_client.models import (
+            EvmCapabilities, EvmDemandQuality,
+        )
+        self.assertEqual(EvmCapabilities.from_dict(SAMPLE["capabilities"]).to_dict(),
+                         SAMPLE["capabilities"])
+        self.assertEqual(EvmDemandQuality.from_dict(SAMPLE["quality"]).to_dict(),
+                         SAMPLE["quality"])
+
+    def test_capabilities_no_rpc(self) -> None:
+        cap = SAMPLE["capabilities"]
+        self.replies.extend([
+            httpx.Response(200, json=cap),
+            httpx.Response(200, json=dict(cap, graph=dict(cap["graph"], quality="yes"))),
+        ])
+        self.assertTrue(self.api.capabilities()["graph"]["trace_reference_configured"])
+        with self.assertRaises(DemandError):
+            self.api.capabilities()
+        self.assertTrue(all(r.method == "GET" and r.url.path.endswith("/capabilities")
+                            for r in self.requests))
+
+    def test_authorized_verification_controls_and_terminal_result(self) -> None:
+        job = dict(QUERY, verify_traces=True, proxy_address=ADDRESS,
+                   idempotency_key="quality-1", max_rpc_calls=31)
+        checked = dict(PAGE, trace_verification="dual")
+        self.replies.extend([
+            httpx.Response(200, json=checked), httpx.Response(200, json=PAGE),
+            httpx.Response(202, json=PENDING), httpx.Response(200, json=PAGE),
+        ])
+        with self.assertRaises(ValueError):
+            self.api.cached(job)
+        with self.assertRaises(DemandError):
+            self.api.submit(job)
+        for changes in (dict(verify_traces="true"), dict(proxy_address="bad")):
+            with self.assertRaises(ValueError):
+                self.api.submit(dict(job, **changes), allow_rpc=True)
+        self.assertEqual(self.api.submit(job, allow_rpc=True), checked)
+        self.assertEqual(json.loads(self.requests[0].content), job)
+        with self.assertRaises(DemandError):
+            self.api.submit(job, allow_rpc=True)
+        pending = self.api.submit(job, allow_rpc=True, async_=True)
+        with patch("time.sleep"), self.assertRaises(DemandError):
+            self.api.wait(pending, require_dual=True)
+        self.assertEqual([r.method for r in self.requests], ["POST", "POST", "POST", "GET"])
+
+    def test_quality_is_read_only_scoped_and_checked(self) -> None:
+        quality = SAMPLE["quality"]
+        graph = dict(SAMPLE["graph"], quality=quality, cache_coverage="partial",
+                     edges=[dict(SAMPLE["graph"]["edges"][0], trace_verification="dual")])
+        invalid = [
+            dict(quality=None), dict(quality=dict(quality, dual_blocks=3)),
+            dict(quality=dict(quality, missing_ranges=[])), dict(edges=SAMPLE["graph"]["edges"]),
+            dict(quality=dict(quality, static_edges=[None])),
+            dict(quality=dict(quality, sources=[dict(quality["sources"][0], license=1)])),
+            dict(quality=dict(quality, proxy_history=[
+                dict(quality["proxy_history"][0], block_number=43)])),
+        ]
+        self.replies.extend([
+            httpx.Response(200, json=dict(graph, next_cursor="n")),
+            httpx.Response(200, json=graph),
+            *(httpx.Response(200, json=dict(graph, **change)) for change in invalid),
+        ])
+        params = dict(RANGE, quality=True)
+        pages = list(self.api.dependency_pages(ADDRESS, params))
+        self.assertEqual(len(pages), 2)
+        details = pages[1]["quality"]
+        self.assertEqual(details["sources"][0]["license"], "MIT")
+        self.assertIsNone(details["sources"][1]["license"])
+        self.assertIsNone(details["sources"][1]["source_hash"])
+        self.assertEqual(details["last_checked_at"], 1770000123)
+        self.assertEqual(details["static_edges"][1]["block_number"], 30)
+        self.assertEqual(details["static_edges"][1]["source"], "catalogue:getter")
+        for _ in invalid:
+            with self.assertRaises(DemandError):
+                self.api.dependencies(ADDRESS, params)
+        self.assertTrue(all(r.method == "GET" and r.url.params["quality"] == "true"
+                            for r in self.requests))
+
+    def test_disagreement_and_reference_failure_preserve_error_fields(self) -> None:
+        job = "123456789012345678901234"
+        self.replies.extend([
+            httpx.Response(409, json=dict(code="trace_disagreement")),
+            httpx.Response(503, json=dict(code="trace_reference_unavailable",
+                                          retry_after_seconds=45),
+                           headers={"Retry-After": "5", "X-DCN-Job-Id": job}),
+        ])
+        with self.assertRaises(DemandError) as conflict:
+            self.api.poll(job)
+        self.assertEqual(conflict.exception.code, "trace_disagreement")
+        with self.assertRaises(DemandError) as unavailable:
+            self.api.submit(dict(QUERY, verify_traces=True), allow_rpc=True)
+        error = unavailable.exception
+        self.assertEqual((error.status, error.code, error.retry_after_seconds, error.job_id),
+                         (503, "trace_reference_unavailable", 45, job))
+        self.assertEqual(len(self.requests), 2)
+
     def test_stops_on_repeated_cursor(self) -> None:
         self.replies.append(httpx.Response(200, json=dict(CACHED, next_cursor="first")))
         pages = self.api.cached_pages(dict(QUERY, cursor="first"))
