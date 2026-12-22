@@ -1,0 +1,127 @@
+{
+  "query": {
+    "chain_id": 1,
+    "from_block": 40,
+    "to_block": 42,
+    "address": "0x1111111111111111111111111111111111111111",
+    "direction": "in",
+    "method": "trace_filter",
+    "limit": 10
+  },
+  "page": {
+    "chain_id": 1,
+    "from_block": 40,
+    "to_block": 42,
+    "evidence": "provider_reported",
+    "complete": false,
+    "next_cursor": null,
+    "source": "trace_filter",
+    "recorded_at": 1770000123,
+    "anchor_hash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "checked": true,
+    "cache_hit": false,
+    "items": [
+      {
+        "evidence_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "from": "0x2222222222222222222222222222222222222222",
+        "to": "0x1111111111111111111111111111111111111111",
+        "tx_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "tx_index": 0,
+        "trace_address": [
+          1,
+          0
+        ],
+        "op": "CALL",
+        "selector": "0x1234abcd",
+        "success": true,
+        "reverted": null,
+        "height": 41,
+        "hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "depth": 2
+      }
+    ]
+  },
+  "graph": {
+    "chain_id": 1,
+    "from_block": 40,
+    "to_block": 42,
+    "evidence": "provider_reported",
+    "complete": false,
+    "next_cursor": null,
+    "scope": "demand",
+    "direction": "in",
+    "address": "0x1111111111111111111111111111111111111111",
+    "cache_coverage": "none",
+    "truncated": false,
+    "depth": 1,
+    "edges": [
+      {
+        "evidence_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "from": "0x2222222222222222222222222222222222222222",
+        "to": "0x1111111111111111111111111111111111111111",
+        "tx_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "tx_index": 0,
+        "trace_address": [
+          1,
+          0
+        ],
+        "op": "CALL",
+        "selector": "0x1234abcd",
+        "success": true,
+        "reverted": null,
+        "source": "trace_filter",
+        "recorded_at": 1770000123,
+        "block_number": 41,
+        "block_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "depth": 1,
+        "trace_depth": 2,
+        "parent_evidence_id": null
+      }
+    ]
+  },
+  "observations": {
+    "chain_id": 1,
+    "from_block": 40,
+    "to_block": 42,
+    "evidence": "provider_reported",
+    "complete": false,
+    "next_cursor": null,
+    "scope": "demand",
+    "direction": "in",
+    "address": "0x1111111111111111111111111111111111111111",
+    "cache_coverage": "none",
+    "truncated": false,
+    "kind": "call",
+    "items": [
+      {
+        "evidence_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "from": "0x2222222222222222222222222222222222222222",
+        "to": "0x1111111111111111111111111111111111111111",
+        "tx_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "tx_index": 0,
+        "trace_address": [
+          1,
+          0
+        ],
+        "op": "CALL",
+        "selector": "0x1234abcd",
+        "success": true,
+        "reverted": null,
+        "height": 41,
+        "hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "depth": 2,
+        "source": "trace_filter",
+        "recorded_at": 1770000123
+      }
+    ]
+  },
+  "pending": {
+    "job_id": "abc-xyz",
+    "state": "queued",
+    "retry_after_seconds": 1
+  },
+  "miss": {
+    "code": "not_indexed",
+    "message": "Missing scope"
+  }
+}

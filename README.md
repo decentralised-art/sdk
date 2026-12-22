@@ -2,6 +2,8 @@
 
 SDKs for the chain API : `https://api.decentralised.art/chain`
 
+The local Contracts extension adds a cache-first `DemandClient` to the [JavaScript SDK](js/README.md#contracts-evidence) and [Python SDK](python/README.md#contracts-evidence). Use this checkout with a compatible local Contracts server. The published 0.2.1 release predates these methods.
+
 ---
 
 [![Release](https://github.com/decentralised-art/sdk/actions/workflows/release.yml/badge.svg)](https://github.com/decentralised-art/sdk/actions/workflows/release.yml)

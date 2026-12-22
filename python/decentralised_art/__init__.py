@@ -3,8 +3,9 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from .client import Client
+from .demand import DemandClient, DemandError
 
-__all__ = ["Client"]
+__all__ = ["Client", "DemandClient", "DemandError"]
 
 try:
     __version__ = version("decentralised-art")
