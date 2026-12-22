@@ -1,5 +1,48 @@
 # Python decentralised.art SDK
 
+## Contracts evidence
+
+Use this checkout with a compatible Contracts server. Supply the full local route prefix and a server-side Contracts key. PT authentication stays separate.
+
+```python
+import os
+from decentralised_art import DemandClient
+
+address = "0x1111111111111111111111111111111111111111"
+interval = dict(chain_id=1, direction="in", from_block=22000000, to_block=22000001)
+query = dict(interval, address=address)
+with DemandClient("http://127.0.0.1:18745/chain/contracts", os.environ["DCN_CONTRACTS_API_KEY"]) as api:
+    local = api.lookup(query)
+    for page in api.dependency_pages(address, dict(interval, depth=1)):
+        print(page["cache_coverage"], [edge["evidence_id"] for edge in page["edges"]])
+```
+
+`cached(query)`, `dependencies(address, interval)` and `observations(address, interval)` issue one local GET each. Use `read` access. Supply `next_cursor` as `cursor` on the next page or iterate with `cached_pages`, `dependency_pages` and `observation_pages`. A cache miss raises `DemandError` with status 404 and code `not_indexed`.
+
+`lookup(query, allow_rpc=True)` starts a metered job only after that first-page miss. Use `result = api.submit(query, allow_rpc=True, async_=True)` and `page = api.wait(result)` for a deliberate chain check. Set `refresh=True` to request fresh traces for a cached scope. Omitting `async_` allows automatic handoff after 20 seconds. False waits synchronously within the configured HTTP timeout. Submit and poll with the same key and `follow` or `admin` access. `poll(job_id)` checks once. `wait(result, max_polls=60)` honors the retry delay. Errors carry `status`, `code`, `retry_after_seconds` and `job_id`. The client never retries a POST.
+
+Join the three views by `evidence_id`. Edge `depth` counts address hops and `trace_depth` counts call nesting. Null `reverted` means the outcome is unknown. Provider reports always have `complete=false`. A match from another cached scope can appear even with `cache_coverage=none`.
+
+### Quality and proxy history
+
+Use the open client and variables above. Only the submission spends RPC units. Use it after authorization. Supply a distinct saved idempotency key per logical job. Keep query fields, key, credential and cost caps unchanged when retrying the same job. Set optional `max_rpc_calls` and `max_rpc_cu` within your budget.
+
+```python
+caps = api.capabilities()
+if caps["graph"].get("trace_reference_configured") and caps["demand"]["submit"]:
+    request = dict(query, verify_traces=True, proxy_address=address,
+                   idempotency_key="example-22000001-1", max_rpc_calls=24)
+    job = api.submit(request, allow_rpc=True, async_=True)
+    result = api.wait(job, require_dual=True)
+    print(result["trace_verification"])
+graph = api.dependencies(address, dict(interval, quality=True))
+print(graph["quality"], graph["edges"])
+```
+
+The quality read is local. `covered_blocks`, `dual_blocks`, `missing_ranges` and `last_checked_at` describe the retained root and direction. Each execution edge reports its own trace verification. Compare executions with `quality.static_edges` separately. A configured link or literal address can be unused. `quality.sources` records compiler declarations when available. Missing licenses remain unknown. Check `quality.truncated` separately from trace pagination.
+
+`proxy_address` samples the primary provider at the final block of a job. Read `quality.proxy_history` for the sampled address. Sampling can miss intermediate changes. Dual comparison covers trace reports only. Agreement cannot establish complete history. HTTP 409 `trace_disagreement` and 503 `trace_reference_unavailable` stop the job without a single-source fallback.
+
 ## Install
 
 Install a pinned GitHub Release:

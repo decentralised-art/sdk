@@ -1,5 +1,49 @@
 # Typescript / Javascript SDK
 
+## Contracts evidence
+
+Build this checkout to use `decentralised-art/demand`. A server can pass `apiKey` and `project` to the constructor. In a browser use a same-origin proxy that attaches the Contracts key on the server and authorizes metered requests independently.
+
+```ts
+import { DemandClient } from 'decentralised-art/demand';
+
+const api = new DemandClient({ baseUrl: '/chain/contracts' });
+const address = '0x1111111111111111111111111111111111111111';
+const range = { chain_id: 1, direction: 'in', from_block: 22000000, to_block: 22000001 } as const;
+const query = { ...range, address };
+const local = await api.lookup(query);
+for await (const page of api.dependencyPages(address, { ...range, depth: 1 })) {
+  console.log(page.cache_coverage, page.edges.map(edge => edge.evidence_id));
+}
+```
+
+`cached(query)`, `dependencies(address, range)` and `observations(address, range)` issue one local GET each. Iterate with `cachedPages`, `dependencyPages` and `observationPages`, or supply the returned `next_cursor` as `cursor`. Use `read` access. A cache miss raises `DemandError` with status 404 and code `not_indexed`.
+
+Only `lookup(query, { allowRpc: true })` can turn that first-page miss into a metered job. For a deliberate chain check use `const result = await api.submit(query, { allowRpc: true, async: true })` followed by `await api.wait(result)`. Set `refresh: true` to request new traces even for a cached scope. Omit `async` for automatic handoff after 20 seconds or set it to false to wait synchronously. Submitting and polling require the same key with `follow` or `admin`. Poll manually with `poll(job_id)` or use `wait` with `{ maxPolls, signal }`. The default limit is 60 polls. HTTP errors expose `status`, `code` and optional `retryAfterSeconds` and `jobId`. The client never retries a POST.
+
+Join the three views by `evidence_id`. Edge `depth` counts address hops, while `trace_depth` counts call nesting. A null `reverted` means the outcome is unknown. All reports have `complete: false`. An incidental match from another scope may appear even with `cache_coverage: "none"`.
+
+### Quality and proxy history
+
+Use the open client and variables above. Only the submission spends RPC units. Use it after authorization. Supply a distinct saved idempotency key per logical job. Keep query fields, key, credential and cost caps unchanged when retrying the same job. Set optional `max_rpc_calls` and `max_rpc_cu` within your budget.
+
+```ts
+const caps = await api.capabilities();
+if (caps.graph.trace_reference_configured && caps.demand.submit) {
+  const request = { ...query, verify_traces: true, proxy_address: address,
+    idempotency_key: 'example-22000001-1', max_rpc_calls: 24 };
+  const job = await api.submit(request, { allowRpc: true, async: true });
+  const result = await api.wait(job, { requireDual: true });
+  console.log(result.trace_verification);
+}
+const graph = await api.dependencies(address, { ...range, quality: true });
+console.log(graph.quality, graph.edges);
+```
+
+The quality read is local. `covered_blocks`, `dual_blocks`, `missing_ranges` and `last_checked_at` describe the retained root and direction. Each execution edge reports its own trace verification. Compare executions with `quality.static_edges` separately. A configured link or literal address can be unused. `quality.sources` records compiler declarations when available. Missing licenses remain unknown. Check `quality.truncated` separately from trace pagination.
+
+`proxy_address` samples the primary provider at the final block of a job. Read `quality.proxy_history` for the sampled address. Sampling can miss intermediate changes. Dual comparison covers trace reports only. Agreement cannot establish complete history. HTTP 409 `trace_disagreement` and 503 `trace_reference_unavailable` stop the job without a single-source fallback.
+
 ## Install
 
 Install a pinned GitHub Release with npm:
