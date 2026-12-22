@@ -24,6 +24,16 @@ afterEach(() => {
 });
 
 describe('demand client', () => {
+  it('removes only trailing slashes from the base URL', async () => {
+    const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(json(sample.capabilities));
+    const api = new DemandClient({ baseUrl: '/chain//contracts///', fetch: mock });
+    await api.capabilities();
+    expect(mock.mock.calls[0]?.[0]).toBe('/chain//contracts/capabilities');
+    for (const invalid of ['///', '/chain/contracts?x=1/', '/chain/contracts#fragment']) {
+      expect(() => new DemandClient({ baseUrl: invalid, fetch: mock })).toThrow(TypeError);
+    }
+  });
+
   it('uses local GET by default and requires explicit RPC authorization', async () => {
     const { api, mock } = setup(json(cached), json(sample.miss, 404));
     expect(await api.lookup(query, { allowRpc: true })).toEqual(cached);

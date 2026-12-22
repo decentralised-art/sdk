@@ -351,7 +351,10 @@ export class DemandClient {
   private readonly transport: typeof globalThis.fetch;
 
   constructor(options: DemandClientOptions) {
-    this.base = options.baseUrl.replace(/\/+$/, '');
+    const { baseUrl } = options;
+    let end = baseUrl.length;
+    while (end > 0 && baseUrl[end - 1] === '/') end--;
+    this.base = baseUrl.slice(0, end);
     if (!this.base || /[?#]/.test(this.base)) throw new TypeError('Expected a contracts API base URL');
     if (options.apiKey) this.headers['X-DCN-Contracts-Key'] = options.apiKey;
     if (options.project) this.headers['X-DCN-Project'] = options.project;
